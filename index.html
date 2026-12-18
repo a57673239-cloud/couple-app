@@ -280,6 +280,10 @@ function nextYearly(s){
   return fmt(c);
 }
 const items = k => data.items.filter(i => i.kind === k);
+const evEnd = e => (e.end && e.end > e.date) ? e.end : e.date;
+const short = s => { const d = parse(s); return pad(d.getMonth()+1) + '.' + pad(d.getDate()) + ' (' + DOW[d.getDay()] + ')' };
+const evWhen = e => evEnd(e) !== e.date ? short(e.date) + ' ~ ' + short(e.end) + ' · ' + (diff(parse(e.date), parse(e.end)) + 1) + '일간' : nice(e.date);
+function evBadge(e){ const t = fmt(today()); return (evEnd(e) !== e.date && e.date <= t && t <= e.end) ? { t: '진행 중', c: 'today' } : dday(e.date) }
 
 /* 기념일 목록 (자동 + 직접 추가) */
 function annivList(){
@@ -333,8 +337,8 @@ function annivRow(a){
   return a.id ? `<button class="li" data-act="edit-anniv" data-id="${a.id}">${inner}</button>` : `<div class="li">${inner}</div>`;
 }
 function eventRow(i){
-  const e = i.data, dd = dday(e.date);
-  const sub = [nice(e.date), e.time, e.place].filter(Boolean).join(' · ');
+  const e = i.data, dd = evBadge(e);
+  const sub = [evWhen(e), e.time, e.place].filter(Boolean).join(' · ');
   return `<button class="li" data-act="edit-event" data-id="${i.id}"><span class="dot m">📍</span><span class="t"><b>${esc(e.title)}</b><small>${esc(sub)}</small></span><span class="badge ${dd.c}">${dd.t}</span></button>`;
 }
 function bucketRow(i){
@@ -354,7 +358,7 @@ function vHome(){
       : `<div class="lbl">우리 시작까지</div><div class="big">D-${1 - n}</div><div class="since">${nice(sp.start_date)}</div>`;
   } else hero = `<div class="lbl">설정에서 시작한 날을 넣어 주세요</div>`;
   const an = annivList().filter(a => a.date >= t).slice(0, 3);
-  const ev = sortEvents(items('event')).filter(i => i.data.date >= t).slice(0, 3);
+  const ev = sortEvents(items('event')).filter(i => evEnd(i.data) >= t).slice(0, 3);
   const bk = items('bucket'), done = bk.filter(i => i.data.done).length;
   const todo = bk.filter(i => !i.data.done).slice(0, 3);
   return `<div class="cols">
@@ -381,7 +385,10 @@ function vCal(){
   if (!calYM) calYM = [t.getFullYear(), t.getMonth()];
   if (!calSel) calSel = fmt(t);
   const [y, m] = calYM, first = new Date(y, m, 1), start = addDays(first, -first.getDay());
-  const evBy = {}; items('event').forEach(i => { (evBy[i.data.date] = evBy[i.data.date] || []).push(i) });
+  const evBy = {}; items('event').forEach(i => {
+    const s0 = parse(i.data.date), n = Math.min(diff(s0, parse(evEnd(i.data))), 60);
+    for (let k = 0; k <= n; k++){ const ds = fmt(addDays(s0, k)); (evBy[ds] = evBy[ds] || []).push(i) }
+  });
   let cells = DOW.map((d, i) => `<div class="dow ${i === 0 ? 'sun' : ''}">${d}</div>`).join('');
   const weeks = Math.ceil((first.getDay() + new Date(y, m+1, 0).getDate()) / 7);
   for (let i = 0; i < weeks * 7; i++){
@@ -392,7 +399,7 @@ function vCal(){
   }
   const an = annivOn(calSel), ev = sortEvents(evBy[calSel] || []);
   const list = an.map(a => `<div class="li"><span class="dot">💝</span><span class="t"><b>${esc(a)}</b><small>기념일</small></span></div>`).join('')
-    + ev.map(i => { const e = i.data; return `<button class="li" data-act="edit-event" data-id="${i.id}"><span class="dot m">📍</span><span class="t"><b>${esc(e.title)}</b><small>${esc([e.time, e.place, e.memo].filter(Boolean).join(' · ') || '일정')}</small></span></button>` }).join('');
+    + ev.map(i => { const e = i.data; return `<button class="li" data-act="edit-event" data-id="${i.id}"><span class="dot m">📍</span><span class="t"><b>${esc(e.title)}</b><small>${esc([evEnd(e) !== e.date ? evWhen(e) : '', e.time, e.place, e.memo].filter(Boolean).join(' · ') || '일정')}</small></span></button>` }).join('');
   return `<div class="cols">
     <div class="card"><div class="cal-h"><button data-act="cal-move" data-v="-1" aria-label="이전 달">‹</button><b>${y}년 ${m+1}월</b><button data-act="cal-move" data-v="1" aria-label="다음 달">›</button></div><div class="grid">${cells}</div></div>
     <div class="card"><div class="card-h"><h2>${nice(calSel)}</h2><button class="more" data-act="add">＋ 일정</button></div>${list || '<p class="empty">이 날은 비어 있어요</p>'}</div>
@@ -444,9 +451,9 @@ function openAnniv(id){
 function openEvent(id, date){
   const it = id && find(id);
   sheet(it ? '일정 수정' : '일정 추가',
-    [{ k:'title', label:'무엇을 하나요', req:1, max:40 }, { k:'date', label:'날짜', type:'date', req:1 }, { k:'time', label:'시간 (선택)', type:'time' }, { k:'place', label:'장소 (선택)', max:60 }, { k:'memo', label:'메모 (선택)', type:'textarea' }],
+    [{ k:'title', label:'무엇을 하나요', req:1, max:40 }, { k:'date', label:'날짜 (시작하는 날)', type:'date', req:1 }, { k:'end', label:'끝나는 날 (하루짜리면 비워 두세요)', type:'date' }, { k:'time', label:'시간 (선택)', type:'time' }, { k:'place', label:'장소 (선택)', max:60 }, { k:'memo', label:'메모 (선택)', type:'textarea' }],
     it ? it.data : { date: date || fmt(today()) },
-    v => { calSel = v.date; const d = parse(v.date); calYM = [d.getFullYear(), d.getMonth()]; return saveItem('event', id, v) }, it ? () => delItem(id) : null);
+    v => { if (!v.end || v.end <= v.date) v.end = ''; calSel = v.date; const d = parse(v.date); calYM = [d.getFullYear(), d.getMonth()]; return saveItem('event', id, v) }, it ? () => delItem(id) : null);
 }
 function openBucket(id){
   const it = id && find(id);
